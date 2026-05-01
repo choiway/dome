@@ -8,7 +8,8 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { StringEnum } from "@mariozechner/pi-ai";
-import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
+import { getMarkdownTheme, type ExtensionAPI, type ExtensionContext } from "@mariozechner/pi-coding-agent";
+import { Markdown } from "@mariozechner/pi-tui";
 import { Type, type Static } from "typebox";
 
 const DEFAULT_CONTEXT_FILE = ".pi/dome-contexts.jsonl";
@@ -567,10 +568,7 @@ export default function domeExtension(pi: ExtensionAPI) {
 	installCommands(pi, {
 		setPending(ctx, pending) {
 			pendingDomeContext = pending;
-			ctx.ui.setWidget(DOME_CONTEXT_WIDGET_ID, (_tui, _theme) => ({
-				render: () => pending.widgetLines,
-				invalidate: () => {},
-			}));
+			ctx.ui.setWidget(DOME_CONTEXT_WIDGET_ID, (_tui, _theme) => new Markdown(pending.widgetLines.join("\n"), 1, 0, getMarkdownTheme()));
 			ctx.ui.notify("Dome context attached to your next request", "info");
 		},
 		clearPending,
