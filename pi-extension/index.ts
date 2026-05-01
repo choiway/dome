@@ -270,15 +270,11 @@ function escapeFence(text: string): string {
 	return text.replace(/```/g, "`\u200b``");
 }
 
-function numberLines(range: TextRange, maxTextBytes: number): string {
+function formatRangeText(range: TextRange, maxTextBytes: number): string {
 	const raw = range.text ?? "";
 	const { text, truncated } = truncateByBytes(raw, maxTextBytes);
-	const start = range.startLine ?? 1;
-	const lines = text.split(/\r?\n/);
-	const width = String(start + lines.length).length;
-	const numbered = lines.map((line, i) => `${String(start + i).padStart(width, " ")} | ${line}`).join("\n");
 	const note = range.truncated || truncated ? "\n[truncated]" : "";
-	return `${escapeFence(numbered)}${note}`;
+	return `${escapeFence(text)}${note}`;
 }
 
 function formatDiagnostics(record: DomeRecord, limit = 12): string[] {
@@ -407,7 +403,7 @@ function formatContext(record: DomeRecord, options: { format: "summary" | "full"
 		lines.push("");
 		lines.push(`Selection (${record.selection.startLine ?? "?"}-${record.selection.endLine ?? "?"}):`);
 		lines.push(`\`\`\`${fenceLanguage(record)}`);
-		lines.push(numberLines(record.selection, textBudget));
+		lines.push(formatRangeText(record.selection, textBudget));
 		lines.push("```");
 	}
 
@@ -415,7 +411,7 @@ function formatContext(record: DomeRecord, options: { format: "summary" | "full"
 		lines.push("");
 		lines.push(`Surrounding text (${record.surroundingText.startLine ?? "?"}-${record.surroundingText.endLine ?? "?"}):`);
 		lines.push(`\`\`\`${fenceLanguage(record)}`);
-		lines.push(numberLines(record.surroundingText, textBudget));
+		lines.push(formatRangeText(record.surroundingText, textBudget));
 		lines.push("```");
 	} else if (options.format === "summary" && !record.selection?.text && record.surroundingText?.text) {
 		const snippet = truncateByBytes(record.surroundingText.text, 1_500).text;
