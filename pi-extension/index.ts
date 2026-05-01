@@ -567,7 +567,10 @@ export default function domeExtension(pi: ExtensionAPI) {
 	installCommands(pi, {
 		setPending(ctx, pending) {
 			pendingDomeContext = pending;
-			ctx.ui.setWidget(DOME_CONTEXT_WIDGET_ID, pending.widgetLines);
+			ctx.ui.setWidget(DOME_CONTEXT_WIDGET_ID, (_tui, _theme) => ({
+				render: () => pending.widgetLines,
+				invalidate: () => {},
+			}));
 			ctx.ui.notify("Dome context attached to your next request", "info");
 		},
 		clearPending,
