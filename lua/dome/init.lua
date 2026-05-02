@@ -1,8 +1,10 @@
 local M = {}
 
 local defaults = {
+  profile = "lean",
   context_lines = 30,
   max_diagnostics = 20,
+  diagnostics_min_severity = vim.diagnostic.severity.HINT,
   lsp_timeout_ms = 500,
   output_file = ".pi/dome-contexts.jsonl",
   root_markers = { ".git", ".pi" },
@@ -15,9 +17,46 @@ local defaults = {
   max_outgoing_calls = 20,
   reference_context_lines = 0,
   call_hierarchy_timeout_ms = 800,
+  omit_surrounding_text_when_selection = false,
+  call_hierarchy_workspace_only = false,
+  call_hierarchy_dedupe = true,
 }
 
-M.config = vim.deepcopy(defaults)
+local profile_overrides = {
+  lean = {
+    context_lines = 20,
+    max_diagnostics = 10,
+    diagnostics_min_severity = vim.diagnostic.severity.WARN,
+    max_references = 15,
+    max_incoming_calls = 8,
+    max_outgoing_calls = 8,
+    omit_surrounding_text_when_selection = true,
+    call_hierarchy_workspace_only = true,
+    call_hierarchy_dedupe = true,
+  },
+  full = {
+    profile = "full",
+    diagnostics_min_severity = vim.diagnostic.severity.HINT,
+    omit_surrounding_text_when_selection = false,
+    call_hierarchy_workspace_only = false,
+    call_hierarchy_dedupe = true,
+  },
+}
+
+local function build_config(opts)
+  opts = opts or {}
+  local profile = profile_overrides[opts.profile] and opts.profile or defaults.profile
+  local config = vim.tbl_deep_extend(
+    "force",
+    vim.deepcopy(defaults),
+    vim.deepcopy(profile_overrides[profile] or {}),
+    opts
+  )
+  config.profile = profile
+  return config
+end
+
+M.config = build_config()
 
 local severity_names = {
   [vim.diagnostic.severity.ERROR] = "ERROR",
@@ -178,21 +217,38 @@ end
 local function get_diagnostics(bufnr)
   local diagnostics = vim.diagnostic.get(bufnr)
   local out = {}
+  local max_diagnostics = math.max(0, M.config.max_diagnostics or 20)
+  local min_severity = M.config.diagnostics_min_severity or vim.diagnostic.severity.HINT
 
-  for i, diagnostic in ipairs(diagnostics) do
-    if i > M.config.max_diagnostics then
-      break
+  table.sort(diagnostics, function(a, b)
+    local asev = a.severity or vim.diagnostic.severity.HINT
+    local bsev = b.severity or vim.diagnostic.severity.HINT
+    if asev == bsev then
+      if (a.lnum or 0) == (b.lnum or 0) then
+        return (a.col or 0) < (b.col or 0)
+      end
+      return (a.lnum or 0) < (b.lnum or 0)
     end
-    table.insert(out, {
-      line = diagnostic.lnum + 1,
-      col = diagnostic.col + 1,
-      endLine = diagnostic.end_lnum and (diagnostic.end_lnum + 1) or nil,
-      endCol = diagnostic.end_col and (diagnostic.end_col + 1) or nil,
-      severity = severity_names[diagnostic.severity] or tostring(diagnostic.severity),
-      source = diagnostic.source,
-      code = diagnostic.code,
-      message = diagnostic.message,
-    })
+    return asev < bsev
+  end)
+
+  for _, diagnostic in ipairs(diagnostics) do
+    local severity = diagnostic.severity or vim.diagnostic.severity.HINT
+    if severity <= min_severity then
+      if #out >= max_diagnostics then
+        break
+      end
+      table.insert(out, {
+        line = diagnostic.lnum + 1,
+        col = diagnostic.col + 1,
+        endLine = diagnostic.end_lnum and (diagnostic.end_lnum + 1) or nil,
+        endCol = diagnostic.end_col and (diagnostic.end_col + 1) or nil,
+        severity = severity_names[severity] or tostring(severity),
+        source = diagnostic.source,
+        code = diagnostic.code,
+        message = diagnostic.message,
+      })
+    end
   end
 
   return out
@@ -543,6 +599,41 @@ local function read_snippet(path, line)
   return table.concat(lines, "\n")
 end
 
+local function path_is_within_root(path, root)
+  if not path or not root then
+    return false
+  end
+  path = normalize(path)
+  root = normalize(root)
+  return path == root or starts_with(path, root .. "/")
+end
+
+local function location_key(loc)
+  if not loc then
+    return nil
+  end
+  return table.concat({
+    loc.absoluteFile or loc.file or "",
+    loc.line or "",
+    loc.col or "",
+    loc.endLine or "",
+    loc.endCol or "",
+  }, ":")
+end
+
+local function dedupe_locations(locations)
+  local out = {}
+  local seen = {}
+  for _, loc in ipairs(locations or {}) do
+    local key = location_key(loc)
+    if key and not seen[key] then
+      seen[key] = true
+      table.insert(out, loc)
+    end
+  end
+  return out
+end
+
 local function location_from_range(uri, range, root)
   if not uri or not range or not range.start then
     return nil
@@ -654,6 +745,54 @@ local function client_request_sync(client_id, method, params, timeout, bufnr)
   return response.result
 end
 
+local function call_hierarchy_symbol_allowed(symbol, root)
+  if not symbol then
+    return false
+  end
+  if not M.config.call_hierarchy_workspace_only then
+    return true
+  end
+  return path_is_within_root(symbol.absoluteFile, root)
+end
+
+local function call_hierarchy_location_allowed(loc, root)
+  if not loc then
+    return false
+  end
+  if not M.config.call_hierarchy_workspace_only then
+    return true
+  end
+  return path_is_within_root(loc.absoluteFile, root)
+end
+
+local function call_hierarchy_entry_key(direction, symbol)
+  return table.concat({
+    direction,
+    symbol and symbol.name or "",
+    symbol and (symbol.absoluteFile or symbol.file) or "",
+    symbol and symbol.line or "",
+    symbol and symbol.col or "",
+  }, ":")
+end
+
+local function insert_call_hierarchy_entry(entries, index_by_key, direction, field, symbol, calls)
+  local key = call_hierarchy_entry_key(direction, symbol)
+  local existing = M.config.call_hierarchy_dedupe and index_by_key[key] or nil
+  local normalized_calls = M.config.call_hierarchy_dedupe and dedupe_locations(calls) or (calls or {})
+
+  if existing then
+    local entry = entries[existing]
+    entry.calls = dedupe_locations(vim.list_extend(entry.calls or {}, normalized_calls))
+    return
+  end
+
+  table.insert(entries, {
+    [field] = symbol,
+    calls = normalized_calls,
+  })
+  index_by_key[key] = #entries
+end
+
 local function get_lsp_call_hierarchy(bufnr, root, position)
   if not M.config.include_call_hierarchy then
     return nil
@@ -687,50 +826,64 @@ local function get_lsp_call_hierarchy(bufnr, root, position)
   end
 
   local incoming = {}
-  local incoming_limit = math.max(0, M.config.max_incoming_calls or 20)
-  for i, call in ipairs(incoming_result) do
-    if i > incoming_limit then
-      break
-    end
+  local incoming_seen = {}
+  for _, call in ipairs(incoming_result) do
+    local from = call_hierarchy_symbol(call.from, root)
     local calls = {}
     for _, range in ipairs(call.fromRanges or {}) do
       local loc = location_from_range(call.from and call.from.uri, range, root)
-      if loc then
+      if call_hierarchy_location_allowed(loc, root) then
         table.insert(calls, loc)
       end
     end
-    table.insert(incoming, {
-      from = call_hierarchy_symbol(call.from, root),
-      calls = calls,
-    })
+    if M.config.call_hierarchy_dedupe then
+      calls = dedupe_locations(calls)
+    end
+    if call_hierarchy_symbol_allowed(from, root) and (#calls > 0 or not M.config.call_hierarchy_workspace_only) then
+      insert_call_hierarchy_entry(incoming, incoming_seen, "incoming", "from", from, calls)
+    end
   end
 
   local outgoing = {}
-  local outgoing_limit = math.max(0, M.config.max_outgoing_calls or 20)
-  for i, call in ipairs(outgoing_result) do
-    if i > outgoing_limit then
-      break
-    end
+  local outgoing_seen = {}
+  for _, call in ipairs(outgoing_result) do
+    local to = call_hierarchy_symbol(call.to, root)
     local calls = {}
     for _, range in ipairs(call.fromRanges or {}) do
       local loc = location_from_range(item.uri, range, root)
-      if loc then
+      if call_hierarchy_location_allowed(loc, root) then
         table.insert(calls, loc)
       end
     end
-    table.insert(outgoing, {
-      to = call_hierarchy_symbol(call.to, root),
-      calls = calls,
-    })
+    if M.config.call_hierarchy_dedupe then
+      calls = dedupe_locations(calls)
+    end
+    if call_hierarchy_symbol_allowed(to, root) and (#calls > 0 or not M.config.call_hierarchy_workspace_only) then
+      insert_call_hierarchy_entry(outgoing, outgoing_seen, "outgoing", "to", to, calls)
+    end
+  end
+
+  local incoming_limit = math.max(0, M.config.max_incoming_calls or 20)
+  local outgoing_limit = math.max(0, M.config.max_outgoing_calls or 20)
+  local total_incoming = #incoming
+  local total_outgoing = #outgoing
+  local limited_incoming = {}
+  local limited_outgoing = {}
+
+  for i = 1, math.min(total_incoming, incoming_limit) do
+    table.insert(limited_incoming, incoming[i])
+  end
+  for i = 1, math.min(total_outgoing, outgoing_limit) do
+    table.insert(limited_outgoing, outgoing[i])
   end
 
   return {
     symbol = call_hierarchy_symbol(item, root),
-    totalIncoming = #incoming_result,
-    totalOutgoing = #outgoing_result,
-    incoming = incoming,
-    outgoing = outgoing,
-    truncated = (#incoming_result > incoming_limit or #outgoing_result > outgoing_limit) or nil,
+    totalIncoming = total_incoming,
+    totalOutgoing = total_outgoing,
+    incoming = limited_incoming,
+    outgoing = limited_outgoing,
+    truncated = (total_incoming > incoming_limit or total_outgoing > outgoing_limit) or nil,
   }
 end
 
@@ -782,6 +935,12 @@ function M.collect(opts)
     output_path = joinpath(root, output_path)
   end
 
+  local selection = has_range and get_selection(bufnr, opts.line1, opts.line2) or nil
+  local surrounding_text = nil
+  if not (selection and M.config.omit_surrounding_text_when_selection) then
+    surrounding_text = get_surrounding_text(bufnr, cursor_line)
+  end
+
   local symbol_position = get_symbol_position(bufnr, {
     range = opts.range,
     line1 = opts.line1,
@@ -802,6 +961,7 @@ function M.collect(opts)
     filetype = vim.bo[bufnr].filetype,
     buftype = vim.bo[bufnr].buftype,
     modified = vim.bo[bufnr].modified,
+    profile = M.config.profile,
     cursor = {
       line = cursor_line,
       col = cursor_col,
@@ -811,8 +971,8 @@ function M.collect(opts)
       col = symbol_position.character + 1,
     } or nil,
     title = opts.title and opts.title ~= "" and opts.title or nil,
-    selection = has_range and get_selection(bufnr, opts.line1, opts.line2) or nil,
-    surroundingText = get_surrounding_text(bufnr, cursor_line),
+    selection = selection,
+    surroundingText = surrounding_text,
     treesitter = get_treesitter_context(bufnr),
     lsp = hover and { hover = hover } or vim.empty_dict(),
     references = references,
@@ -833,7 +993,7 @@ function M.save_context(opts)
 end
 
 function M.setup(opts)
-  M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  M.config = build_config(opts)
 
   vim.api.nvim_create_user_command("DomeSaveContext", function(command_opts)
     local ok, err = pcall(M.save_context, {

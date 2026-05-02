@@ -81,6 +81,7 @@ type DomeRecord = {
 	filetype?: string;
 	buftype?: string;
 	modified?: boolean;
+	profile?: string;
 	cursor?: { line?: number; col?: number };
 	symbolPosition?: { line?: number; col?: number };
 	title?: string;
@@ -366,6 +367,7 @@ function formatContext(record: DomeRecord, options: { format: "summary" | "full"
 	if (record.cwd) lines.push(`- cwd: ${record.cwd}`);
 	lines.push(`- location: ${location(record)}`);
 	if (record.filetype) lines.push(`- filetype: ${record.filetype}`);
+	if (record.profile) lines.push(`- profile: ${record.profile}`);
 	if (record.modified) lines.push("- buffer modified: true (text may include unsaved changes)");
 	if (record.treesitter?.node) {
 		lines.push(`- treesitter node: ${record.treesitter.node}`);

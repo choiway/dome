@@ -2,6 +2,8 @@
 
 Dome saves small, structured Neovim context snapshots for use by Pi.
 
+By default Dome now uses a `lean` capture profile to keep snapshots smaller and more relevant.
+
 The command appends JSONL records to:
 
 ```text
@@ -30,15 +32,9 @@ Use your plugin manager against this directory/repository. With lazy.nvim:
   dir = "/home/choiway/source/dome",
   config = function()
     require("dome").setup({
-      context_lines = 30,
-      max_diagnostics = 20,
+      profile = "lean", -- default; use "full" for the old more verbose behavior
       lsp_timeout_ms = 500,
       output_file = ".pi/dome-contexts.jsonl",
-      include_references = true,
-      include_call_hierarchy = true,
-      max_references = 25,
-      max_incoming_calls = 20,
-      max_outgoing_calls = 20,
     })
   end,
 }
@@ -69,6 +65,20 @@ vim.keymap.set("v", "<leader>ds", ":DomeSaveContext<CR>", { desc = "Dome: save s
 ```
 
 To capture symbol intelligence for a function, visually select the function and press `<leader>ds`. Dome will try to resolve the selected/current symbol, then ask the attached LSP for hover, references, and call hierarchy.
+
+## Profiles
+
+### `lean` (default)
+
+- fewer surrounding context lines
+- fewer diagnostics, biased toward `WARN`/`ERROR`
+- smaller reference/call hierarchy limits
+- call hierarchy limited to files under the current project root
+- omits `surroundingText` when a selection is captured
+
+### `full`
+
+Use `profile = "full"` to restore the previous more verbose behavior.
 
 ## LSP references and call hierarchy
 
@@ -141,6 +151,7 @@ Each line is one context record:
   "file": "src/foo.ts",
   "filetype": "typescript",
   "modified": true,
+  "profile": "lean",
   "cursor": { "line": 42, "col": 13 },
   "title": "debugging auth handler",
   "selection": null,
