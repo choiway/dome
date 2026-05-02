@@ -2,7 +2,7 @@
 
 Dome saves small, structured Neovim context snapshots for use by Pi.
 
-The MVP command appends JSONL records to:
+The command appends JSONL records to:
 
 ```text
 .pi/dome-contexts.jsonl
@@ -67,6 +67,29 @@ end, { desc = "Dome: save context" })
 
 vim.keymap.set("v", "<leader>ds", ":DomeSaveContext<CR>", { desc = "Dome: save selected context" })
 ```
+
+To capture symbol intelligence for a function, visually select the function and press `<leader>ds`. Dome will try to resolve the selected/current symbol, then ask the attached LSP for hover, references, and call hierarchy.
+
+## LSP references and call hierarchy
+
+References and call hierarchy are best-effort LSP features. They require:
+
+- an LSP client attached to the current buffer (`:LspInfo`)
+- the language server to support `textDocument/references`
+- the language server to support call hierarchy for `incomingCalls` / `outgoingCalls` if you want caller/callee data
+- the request position to resolve to the symbol name, not only the function body
+
+Dome uses Tree-sitter when available and falls back to simple text patterns such as Python `def name`, classes, JavaScript/TypeScript `function name`, and `const name = ...`.
+
+If references or call hierarchy do not appear in the saved context:
+
+1. Confirm the latest context file path with `/dome-path` in Pi or check `.pi/dome-contexts.jsonl` under the project root.
+2. Confirm Neovim has an attached LSP with `:LspInfo`.
+3. Put the cursor directly on the function name and run `:DomeSaveContext test symbol`.
+4. Try Neovim's built-in LSP reference command on the same symbol, for example `vim.lsp.buf.references()`.
+5. Install the matching Tree-sitter parser, e.g. `:TSInstall python`, for better selected-function detection.
+
+It is normal for `references` or `callHierarchy` to be missing when the language server returns no result or does not support that method.
 
 ## Pi extension
 
