@@ -6,6 +6,9 @@ Dome captures the current editor state into JSONL so Pi can work with what you a
 
 By default Dome uses the `lean` profile to keep snapshots small and relevant.
 
+> [!IMPORTANT]
+> Dome is both a **Neovim plugin** and a **Pi extension**. You need to install **both** pieces for the intended workflow: the Neovim plugin saves contexts, and the Pi extension lets Pi read and attach them.
+
 ## Why use it?
 
 - bring unsaved editor state into Pi
@@ -36,7 +39,14 @@ Project root is detected from `.git` or `.pi` by default. If no marker is found,
 
 ## Installation
 
-### Neovim plugin
+Dome has two installable parts, and both are required:
+
+1. the **Neovim plugin**, which saves editor context into `.pi/dome-contexts.jsonl`
+2. the **Pi extension**, which adds the `dome_contexts` tool and `/dome*` commands so Pi can read those saved contexts
+
+If you install only the Neovim plugin, contexts will be saved but Pi will not have the Dome commands/tooling. If you install only the Pi extension, Pi can look for Dome contexts but Neovim will not be saving them.
+
+### 1. Neovim plugin
 
 Use your plugin manager against this repository. Example with `lazy.nvim`:
 
@@ -55,7 +65,7 @@ Use your plugin manager against this repository. Example with `lazy.nvim`:
 
 If you do not need custom options, Dome works with its defaults out of the box.
 
-### Pi extension
+### 2. Pi extension
 
 This repo also includes a Pi extension in `pi-extension/`.
 
@@ -72,6 +82,8 @@ pi install /path/to/dome/pi-extension
 ```
 
 ## Quick start
+
+After installing both the Neovim plugin and the Pi extension:
 
 1. In Neovim, save a context:
 
@@ -156,7 +168,7 @@ Notes:
 
 ## Pi integration
 
-The Pi extension adds:
+Once the Pi extension is installed, it adds:
 
 - `dome_contexts` tool for agents
   - `action: "list"`
